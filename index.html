@@ -1,0 +1,175 @@
+<!DOCTYPE html><html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ultimate Business System</title><script src="https://cdn.tailwindcss.com"></script><script src="https://cdn.jsdelivr.net/npm/chart.js"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script><script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script><script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getFirestore, collection, addDoc, getDocs, updateDoc, deleteDoc, doc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+// 🔴 CONFIG
+const firebaseConfig = {
+  apiKey: "YOUR_API_KEY",
+  authDomain: "YOUR_AUTH_DOMAIN",
+  projectId: "YOUR_PROJECT_ID",
+};
+
+const app = initializeApp(firebaseConfig);
+const db = getFirestore(app);
+
+let customers = [];
+let products = [];
+let invoices = [];
+
+// LOAD ALL DATA
+async function loadAll(){
+    customers = [];
+    products = [];
+    invoices = [];
+
+    const cSnap = await getDocs(collection(db,"customers"));
+    cSnap.forEach(d=>customers.push({id:d.id,...d.data()}));
+
+    const pSnap = await getDocs(collection(db,"products"));
+    pSnap.forEach(d=>products.push({id:d.id,...d.data()}));
+
+    const iSnap = await getDocs(collection(db,"invoices"));
+    iSnap.forEach(d=>invoices.push({id:d.id,...d.data()}));
+
+    renderDashboard();
+}
+
+// CUSTOMER
+window.addCustomer = async ()=>{
+    let name = prompt("Customer Name");
+    let mobile = prompt("Mobile");
+    if(!name || !mobile) return alert("Required");
+
+    await addDoc(collection(db,"customers"),{name,mobile,balance:0});
+    loadAll();
+}
+
+// PRODUCT
+window.addProduct = async ()=>{
+    let name = prompt("Product Name");
+    let price = Number(prompt("Selling Price"));
+    let cost = Number(prompt("Cost Price"));
+    let qty = Number(prompt("Quantity"));
+
+    await addDoc(collection(db,"products"),{name,price,cost,qty});
+    loadAll();
+}
+
+// INVOICE FORM
+window.createInvoice = ()=>{
+    let customerOptions = customers.map((c,i)=>`<option value="${i}">${c.name}</option>`).join('');
+    let productOptions = products.map((p,i)=>`<option value="${i}">${p.name}</option>`).join('');
+
+    document.getElementById("modal").innerHTML = `
+    <div class="fixed inset-0 bg-black/50 flex items-center justify-center">
+    <div class="bg-white p-5 rounded w-96">
+    <h2 class="font-bold mb-2">Create Invoice</h2>
+
+    <select id="customer" class="border p-2 w-full mb-2">${customerOptions}</select>
+    <select id="product" class="border p-2 w-full mb-2">${productOptions}</select>
+    <input id="qty" type="number" placeholder="Quantity" class="border p-2 w-full mb-2">
+
+    <button onclick="saveInvoice()" class="bg-green-600 text-white w-full py-2">Create</button>
+    </div></div>`;
+}
+
+// SAVE INVOICE
+window.saveInvoice = async ()=>{
+    let c = customers[document.getElementById('customer').value];
+    let p = products[document.getElementById('product').value];
+    let qty = Number(document.getElementById('qty').value);
+
+    if(qty > p.qty) return alert("Stock not enough");
+
+    let total = qty * p.price;
+    let profit = (p.price - p.cost) * qty;
+
+    await updateDoc(doc(db,"products",p.id),{qty:p.qty - qty});
+    await updateDoc(doc(db,"customers",c.id),{balance:c.balance + total});
+
+    await addDoc(collection(db,"invoices"),{
+        customer:c.name,
+        mobile:c.mobile,
+        product:p.name,
+        qty,total,profit,
+        date:new Date().toLocaleString()
+    });
+
+    document.getElementById("modal").innerHTML="";
+    loadAll();
+}
+
+// PRINT + PDF
+window.showInvoice = (i)=>{
+    let inv = invoices[i];
+
+    document.getElementById("invoiceView").innerHTML = `
+    <div id="printArea" class="bg-white p-5">
+    <h2 class="text-2xl font-bold">INVOICE</h2>
+    <p>${inv.date}</p>
+    <p><b>${inv.customer}</b> (${inv.mobile})</p>
+    <hr>
+    <p>${inv.product}</p>
+    <p>Qty: ${inv.qty}</p>
+    <h3>Total: ${inv.total} ৳</h3>
+    </div>
+
+    <button onclick="printInvoice()" class="bg-blue-600 text-white px-3 py-1 mt-2">Print</button>
+    <button onclick="downloadPDF()" class="bg-purple-600 text-white px-3 py-1 mt-2">PDF</button>
+    `;
+}
+
+window.printInvoice = ()=>{
+    let win = window.open();
+    win.document.write(document.getElementById("printArea").innerHTML);
+    win.print();
+}
+
+window.downloadPDF = async ()=>{
+    const { jsPDF } = window.jspdf;
+    const canvas = await html2canvas(document.getElementById('printArea'));
+    const img = canvas.toDataURL('image/png');
+    const pdf = new jsPDF();
+    pdf.addImage(img,'PNG',10,10,180,0);
+    pdf.save('invoice.pdf');
+}
+
+// DASHBOARD
+function renderDashboard(){
+    let totalProfit = invoices.reduce((s,i)=>s+i.profit,0);
+
+    document.getElementById("dashboard").innerHTML = `
+    <div class="grid grid-cols-3 gap-3">
+    <div class="bg-white p-4">Customers: ${customers.length}</div>
+    <div class="bg-white p-4">Products: ${products.length}</div>
+    <div class="bg-white p-4">Profit: ${totalProfit}</div>
+    </div>
+
+    <h2 class="mt-4">Invoices</h2>
+    ${invoices.map((i,idx)=>`<div onclick="showInvoice(${idx})" class="bg-white p-2 my-1 cursor-pointer">${i.customer} - ${i.total}</div>`).join('')}
+    `;
+
+    drawChart();
+}
+
+function drawChart(){
+    let ctx = document.getElementById("chart");
+    new Chart(ctx,{
+        type:'bar',
+        data:{labels:invoices.map(i=>i.customer),datasets:[{label:'Sales',data:invoices.map(i=>i.total)}]}
+    });
+}
+
+loadAll();
+</script></head><body class="bg-gray-100 p-5"><h1 class="text-3xl font-bold">🔥 Ultimate Business System</h1><div class="flex gap-2 mt-4 flex-wrap">
+<button onclick="addCustomer()" class="bg-teal-600 text-white px-4 py-2">Add Customer</button>
+<button onclick="addProduct()" class="bg-blue-600 text-white px-4 py-2">Add Product</button>
+<button onclick="createInvoice()" class="bg-green-600 text-white px-4 py-2">Create Invoice</button>
+</div><div id="dashboard" class="mt-5"></div>
+<canvas id="chart" class="mt-5"></canvas><h2 class="mt-5">Invoice View</h2>
+<div id="invoiceView"></div><div id="modal"></div></body>
+</html>
